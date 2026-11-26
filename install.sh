@@ -97,7 +97,7 @@ echo ""
 
 echo "--- Existing containers ---"
 
-for name in zeroclaw whisper piper searxng; do
+for name in zeroclaw paperclip searxng; do
   if docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^${name}$"; then
     STATUS=$(docker inspect --format '{{.State.Status}}' "$name" 2>/dev/null || echo "unknown")
     pass "$name: $STATUS"
@@ -112,7 +112,7 @@ echo ""
 
 echo "--- Port availability ---"
 
-PORTS=(42618:zeroclaw 5000:piper 5321:searxng 9001:whisper)
+PORTS=(42617:zeroclaw 3100:paperclip 5321:searxng)
 for entry in "${PORTS[@]}"; do
   PORT="${entry%%:*}"
   SVC="${entry##*:}"
@@ -174,6 +174,13 @@ else
   pass "all required variables present in .env"
 fi
 
+# Paperclip secrets live in .env — both must have real values
+for var in BETTER_AUTH_SECRET PAPERCLIP_TOOL_ACTION_SIGNING_SECRET; do
+  if ! grep -q "^${var}=.\\+" "$ENV_FILE" 2>/dev/null; then
+    fail "${var} missing or empty in .env — generate one: openssl rand -hex 32"
+  fi
+done
+
 echo ""
 
 # ─── Summary ──────────────────────────────────────────────────
@@ -192,7 +199,8 @@ echo "--- Building and starting containers ---"
 
 cd "$SCRIPT_DIR"
 # Use --compatibility for deploy.resources to work with docker compose v2
-docker compose --compatibility up -d --build
+# Profiled candidates are opt-in; shared infra (searxng) always starts
+docker compose --compatibility --profile zeroclaw --profile paperclip up -d --build
 echo ""
 
 # ─── Run tests ────────────────────────────────────────────────

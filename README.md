@@ -23,7 +23,6 @@ Edit `.env` with your values:
 UID=$(id -u)
 GID=$(id -g)
 SEARXNG_PORT=5321
-WHISPER_PORT=9001
 AGENT_NAME=<your_agent_name>
 SHARED_WORKSPACE_HOST=<absolute_path_to_workspace>
 SHARED_WORKSPACE_CONTAINER=/workspace
@@ -36,15 +35,34 @@ ollama serve &
 ollama pull lfm3:latest
 ```
 
-### 4. Start All Services
+### 4. Start Services
+
+Services are split by **profiles** — shared infrastructure has no profile, each agent candidate has its own:
+
 ```bash
-docker compose up -d --build
+# Shared infrastructure only (searxng — available to all agent platforms)
+docker compose up -d
+
+# Start candidates (shared infra starts automatically with them)
+docker compose --profile zeroclaw up -d        # candidate #1
+docker compose --profile paperclip up -d       # candidate #2
+docker compose --profile zeroclaw --profile paperclip up -d   # both
+
+# Equivalent — naming a service enables its profile
+docker compose up -d zeroclaw paperclip
 ```
 
-This will start:
-- **zeroclaw** (port 42617) - Agent orchestrator
-- **searxng** (port 5321) - Web search
-- **whisper** (port 9001) - Speech-to-text
+What runs:
+- **zeroclaw** (profile `zeroclaw`, port 42617) - Agent orchestrator (candidate #1)
+- **paperclip** (profile `paperclip`, port 3100) - Agent platform (candidate #2)
+- **searxng** (no profile, port 5321) - Web search, shared by all candidates
+
+> **Paperclip first run:** add two secrets to `.env` before starting (see `.env.example`):
+> ```bash
+> echo "BETTER_AUTH_SECRET=$(openssl rand -hex 32)" >> .env
+> echo "PAPERCLIP_TOOL_ACTION_SIGNING_SECRET=$(openssl rand -hex 32)" >> .env
+> ```
+> Then start it, open `http://localhost:3100`, and **claim the instance** to create the first admin account. All Paperclip state (instance data, agent files, task workspaces) lives in `data/paperclip/`.
 
 ### 5. Verify Infrastructure
 ```bash
@@ -52,9 +70,9 @@ This will start:
 docker compose ps
 
 # Test services
-curl http://localhost:9001/health
 curl "http://localhost:5321/search?q=test&format=json"
 curl http://localhost:42617/health
+curl -o /dev/null -w "%{http_code}\n" http://localhost:3100
 ```
 
 If all checks pass, your infrastructure is up and running. Continue to [YOUR_FIRST_AGENT_SETUP.md](docs/YOUR_FIRST_AGENT_SETUP.md) to configure agents, models, channels, and skills.

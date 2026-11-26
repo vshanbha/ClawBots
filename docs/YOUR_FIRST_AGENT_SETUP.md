@@ -113,15 +113,6 @@ search_provider = "searxng"
 ```
 SearXNG is already running from docker-compose. Config at `data/searxng/settings.yml`.
 
-### Speech-to-Text (Whisper)
-```toml
-[transcription]
-api_url = "http://host.docker.internal:9001/v1/audio/transcriptions"
-transcribe_non_ptt_audio = true
-model = "ggml-small"
-enabled = true
-```
-
 ### Media Pipeline (see Core Settings above)
 
 ## 5. Configure Agents
@@ -135,7 +126,6 @@ risk_profile = "<agent_name>"
 channels = ["discord.default"]
 mcp_bundles = ["host_tools"]
 skill_bundles = ["global_tools"]
-transcription_provider = "default"
 delegate_same_risk_profile = true
 
 [[agents.<agent_name>.delegates]]
@@ -258,7 +248,6 @@ docker exec zeroclaw-test zeroclaw agents list
 | Delegation failing | Set `delegation_policy.mode = "allow"` and increase `max_delegation_depth`. |
 | MCP browser tools failing | Ensure BrowserOS Neo running at `:9010`, check MCP config headers. |
 | SearXNG 403 | Check `data/searxng/settings.yml` - disable bot detection/limiter for local use. |
-| Whisper issues | Verify `http://localhost:9001/health`, check model download. |
 | Config lock stuck | Remove lifecycle lock file and restart. |
 | Ollama unreachable from container | Use `host.docker.internal:11434` on macOS/Docker Desktop. |
 

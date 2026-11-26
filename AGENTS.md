@@ -2,24 +2,28 @@
 
 ## Project Overview
 
-ClawBots is a containerized AI agent platform using Docker Compose. It orchestrates multiple services: ZeroClaw (agent core), SearXNG (search), Whisper (STT), and Piper (TTS).
+ClawBots is a containerized AI agent platform using Docker Compose. It orchestrates multiple services: ZeroClaw (agent core, candidate #1), Paperclip (agent platform, candidate #2), and SearXNG (search).
 
 ## Architecture
 
 ```
-ZeroClaw (orchestrator) → SearXNG (search)
-                        → Whisper (STT)
-                        → Piper (TTS)
+ZeroClaw (candidate #1) ─→ SearXNG (search)
+Paperclip (candidate #2) ─→ SearXNG (search, via host)
 ```
 
-All services use `network_mode: host` and are configured via `.env`.
+All services are configured via `.env` and are gated by **compose profiles**.
+
+## Profiles Convention
+
+- **Each agent candidate under test gets its own profile** (`zeroclaw`, `paperclip`, …) so candidates can be started, stopped, and compared independently.
+- **Shared infrastructure has no profile** (e.g. `searxng`) — it is always available to all agent platforms.
+- Usage: `docker compose --profile <name> up -d`, or `docker compose up -d <service-name>` (naming a service enables its profile automatically).
 
 ## Development Rules
 
 ### Critical
 - **NEVER modify `.env` directly** — only edit `.env.example`. The user will manually update `.env`.
 - The `data/` directory is gitignored and contains runtime state. Do not modify files in `data/` during development.
-- Model files (Whisper, Piper) are downloaded at runtime and stored in `data/`.
 
 ### File Operations
 - Configuration changes go in `docker-compose.yml` or service-specific configs.
@@ -27,27 +31,28 @@ All services use `network_mode: host` and are configured via `.env`.
 
 ### Testing
 ```bash
-# Verify services start correctly
-docker-compose up -d
-docker-compose ps
+# Verify services start correctly (add the profiles you want to test)
+docker compose --profile zeroclaw --profile paperclip up -d
+docker compose ps
 
 # Check logs for errors
-docker-compose logs <service-name>
+docker compose logs <service-name>
+
+# Health checks
+bash tests/test-services.sh
 ```
 
 ## Environment Variables
 
 Refer to `.env.example` for all configurable options:
 - `UID`/`GID`: Match host user
-- `SEARXNG_PORT`, `WHISPER_PORT`, `TTS_PORT`: Service ports
-- `WHISPER_MODEL`: STT model (e.g., `ggml-small`)
-- `TTS_VOICE_EN`/`TTS_VOICE_HI`: Piper voice models
+- `SEARXNG_PORT`: SearXNG port
 - `TZ`: Timezone
 
 ## Adding Services
 
 1. Add service definition to `docker-compose.yml`
-2. Use `network_mode: host` for consistency
+2. **Candidates get `profiles: ["<candidate>"]`; shared infrastructure gets no profile**
 3. Add health check
-4. Reference env vars from `.env` using `${VAR}` syntax
+4. Reference env vars from `.env` using `${VAR}` syntax (candidate secrets are user-managed in `.env`, documented in `.env.example`)
 5. Mount configs to `./data/<service>/` (writable) or read-only where appropriate

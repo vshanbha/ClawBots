@@ -6,5 +6,11 @@ data/
 # Environment files with secrets
 .env
 
+# macOS junk
+.DS_Store
+
+# Agent memory (private notes)
+notes/
+
 # Docker volumes
 *.log
