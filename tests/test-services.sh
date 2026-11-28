@@ -3,7 +3,7 @@
 # Usage: bash test-services.sh
 # Requirements: docker, curl
 #
-# Candidates (zeroclaw, paperclip) are behind compose profiles: if one is not
+# Candidates (zeroclaw, paperclip, hermes, mausbot) are behind compose profiles: if one is not
 # running its checks are skipped with a warning, not counted as failures.
 
 set -euo pipefail
@@ -73,6 +73,65 @@ if docker ps --format '{{.Names}}' | grep -q '^paperclip$'; then
   fi
 else
   result "$WARN" "Container" "not running (enable with: docker compose --profile paperclip up -d)"
+fi
+
+# ─── Hermes (candidate #3) ────────────────────────────────────
+
+log "Hermes (candidate #3)"
+
+if docker ps --format '{{.Names}}' | grep -q '^hermes$'; then
+  result "$PASS" "Container" "running"
+
+  HEALTH_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8642/health 2>/dev/null) || HEALTH_CODE="000"
+  if [ "$HEALTH_CODE" = "200" ]; then
+    result "$PASS" "Health endpoint" "HTTP $HEALTH_CODE"
+  else
+    result "$FAIL" "Health endpoint" "HTTP $HEALTH_CODE (API server enabled + HERMES_API_SERVER_KEY set?)"
+  fi
+
+  DASH_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:9119/ 2>/dev/null) || DASH_CODE="000"
+  case "$DASH_CODE" in
+    200|302|303|401) result "$PASS" "Dashboard" "HTTP $DASH_CODE" ;;
+    000)             result "$WARN" "Dashboard" "unreachable (needs HERMES_DASHBOARD=1 + basic auth vars)" ;;
+    *)               result "$FAIL" "Dashboard" "HTTP $DASH_CODE" ;;
+  esac
+
+  if docker exec hermes test -d /opt/data 2>/dev/null; then
+    result "$PASS" "Data mount" "/opt/data accessible"
+  else
+    result "$WARN" "Data mount" "could not verify /opt/data"
+  fi
+else
+  result "$WARN" "Container" "not running (enable with: docker compose --profile hermes up -d)"
+fi
+
+# ─── MausBot (candidate #4) ───────────────────────────────────
+
+log "MausBot (candidate #4)"
+
+if docker ps --format '{{.Names}}' | grep -q '^mausbot$'; then
+  result "$PASS" "Container" "running"
+
+  HEALTH=$(curl -s -m 5 http://localhost:8080/api/health 2>/dev/null || echo "")
+  if echo "$HEALTH" | grep -q "openmausbot"; then
+    result "$PASS" "Health endpoint" "openmausbot reports healthy"
+  else
+    result "$FAIL" "Health endpoint" "no openmausbot health at :8080/api/health"
+  fi
+
+  PAIR_CODE=$(curl -s -o /dev/null -w "%{http_code}" -m 5 http://localhost:8080/ 2>/dev/null) || PAIR_CODE="000"
+  case "$PAIR_CODE" in
+    200|302|401) result "$PASS" "Web UI / pairing" "HTTP $PAIR_CODE" ;;
+    *)           result "$FAIL" "Web UI / pairing" "HTTP $PAIR_CODE" ;;
+  esac
+
+  if docker exec mausbot test -d /data/.openmausbot 2>/dev/null; then
+    result "$PASS" "Data mount" "/data/.openmausbot exists (persists at ./data/mausbot)"
+  else
+    result "$WARN" "Data mount" "/data/.openmausbot not created yet (first boot?)"
+  fi
+else
+  result "$WARN" "Container" "not running (enable with: docker compose --profile mausbot up -d)"
 fi
 
 # ─── SearXNG (shared infrastructure) ───────────────────────────

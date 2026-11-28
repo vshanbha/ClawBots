@@ -9,13 +9,15 @@ ClawBots is a containerized AI agent platform using Docker Compose. It orchestra
 ```
 ZeroClaw (candidate #1) ─→ SearXNG (search)
 Paperclip (candidate #2) ─→ SearXNG (search, via host)
+Hermes (candidate #3) ────→ SearXNG (search, via SEARXNG_URL)
+MausBot (candidate #4) ───→ own tooling (Caddy sidecar; no SearXNG wiring yet)
 ```
 
 All services are configured via `.env` and are gated by **compose profiles**.
 
 ## Profiles Convention
 
-- **Each agent candidate under test gets its own profile** (`zeroclaw`, `paperclip`, …) so candidates can be started, stopped, and compared independently.
+- **Each agent candidate under test gets its own profile** (`zeroclaw`, `paperclip`, `hermes`, `mausbot`, …) so candidates can be started, stopped, and compared independently.
 - **Shared infrastructure has no profile** (e.g. `searxng`) — it is always available to all agent platforms.
 - Usage: `docker compose --profile <name> up -d`, or `docker compose up -d <service-name>` (naming a service enables its profile automatically).
 

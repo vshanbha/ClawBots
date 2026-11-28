@@ -34,6 +34,57 @@ services:
       retries: 3
       start_period: 10s
 
+  # ── Candidate #3 (profile: hermes) ─────────────────────────────
+  hermes:
+    profiles: ["hermes"]
+    image: nousresearch/hermes-agent:latest
+    container_name: hermes
+    restart: unless-stopped
+    command: gateway run
+    # Secrets come from .env (compose project file)
+    ports:
+      - "${HERMES_PORT:-8642}:8642"          # API server (OpenAI-compatible) + GET /health
+      - "${HERMES_DASHBOARD_PORT:-9119}:9119" # web dashboard (only when HERMES_DASHBOARD=1)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      # Map container processes to the host user for ./data/hermes ownership
+      - HERMES_UID=${UID}
+      - HERMES_GID=${GID}
+      - TZ=${TZ}
+      # API server: required for GET /health (healthcheck) and host-side API access.
+      # API_SERVER_KEY is mandatory in .env — generate: openssl rand -hex 32
+      - API_SERVER_ENABLED=true
+      - API_SERVER_HOST=0.0.0.0
+      - API_SERVER_KEY=${HERMES_API_SERVER_KEY:-}
+      # Dashboard: refuses a non-loopback bind without an auth provider,
+      # so basic auth credentials are required in .env when HERMES_DASHBOARD=1
+      - HERMES_DASHBOARD=${HERMES_DASHBOARD:-1}
+      - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_BASIC_AUTH_USERNAME:-}
+      - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${HERMES_DASHBOARD_BASIC_AUTH_PASSWORD:-}
+      # Stable dashboard login sessions across restarts (otherwise random per-process key)
+      - HERMES_DASHBOARD_BASIC_AUTH_SECRET=${HERMES_DASHBOARD_BASIC_AUTH_SECRET:-}
+      # Shared search infrastructure (same SearXNG the other candidates use)
+      - SEARXNG_URL=http://searxng:${SEARXNG_PORT}
+    volumes:
+      # All Hermes state (config, .env with model keys, sessions, skills, memories)
+      - ./data/hermes:/opt/data
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    healthcheck:
+      # GET /health is public (no auth); served by the API server on 8642
+      test: ["CMD", "/opt/hermes/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8642/health', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
   # ── Shared infrastructure (no profile — always available to all agent platforms) ──
   searxng:
     image: searxng/searxng:latest
@@ -86,4 +137,81 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
+
+  # ── Candidate #4 (profile: mausbot) ────────────────────────────
+  # Official Docker route (docs: self-hosting), adapted to repo conventions:
+  # always tracks `latest` (pull_policy: always — user's explicit choice; upstream
+  # recommends pinning a release before first start), ALL state bind-mounted at
+  # ./data/mausbot so restarts/recreates/pulls never lose data (same as #1–#3).
+  # The server binds loopback inside its container + unix sockets, so a Caddy
+  # sidecar (official deploy/local/Caddyfile) fronts it and publishes the port.
+  mausbot:
+    profiles: ["mausbot"]
+    image: ghcr.io/milind-soni/openmausbot:latest
+    pull_policy: always
+    container_name: mausbot
+    restart: unless-stopped
+    # Browser process hygiene (official compose): init reaps exited Chrome parents,
+    # shm_size gives bots' browsers shared memory
+    init: true
+    shm_size: 512m
+    volumes:
+      # ALL state: /data/.openmausbot (bots, chats, pairing, SQLite) — persists
+      - ./data/mausbot:/data
+      # Runtime sockets only: fresh tmpfs each start, deliberately NOT under /data
+      # (the bots' sandbox sees /data)
+      - mausbot_edge:/run/openmausbot
+    environment:
+      - OMB_PORT=8799
+      - OMB_WEBHOOK_PORT=8800
+      - OMB_TUNNEL_SOCKET=/run/openmausbot/http.sock
+      - OMB_WEBHOOK_SOCKET=/run/openmausbot/hooks.sock
+      # Pairing links / webhook URLs point at the Caddy sidecar's published port
+      - OMB_PUBLIC_URL=http://localhost:${MAUSBOT_PORT:-8080}
+      - OMB_WEBHOOK_PUBLIC_URL=http://localhost:${MAUSBOT_PORT:-8080}
+      - OMB_SERVER_NAME=${MAUSBOT_SERVER_NAME:-mausbot-clawbots}
+      - TZ=${TZ}
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    healthcheck:
+      # Official check: /api/health must mention openmausbot
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8799/api/health', { signal: AbortSignal.timeout(4000) }).then(async r => { if (!r.ok || !(await r.text()).includes('openmausbot')) process.exit(1); }).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+
+  mausbot-caddy:
+    profiles: ["mausbot"]
+    image: caddy:2
+    container_name: mausbot-caddy
+    restart: unless-stopped
+    depends_on:
+      - mausbot
+    ports:
+      # Loopback-only by default (pairing page = door to an agent); widen with
+      # MAUSBOT_BIND if you deliberately need LAN access
+      - "${MAUSBOT_BIND:-127.0.0.1}:${MAUSBOT_PORT:-8080}:80"
+    volumes:
+      # Official local Caddyfile (plain HTTP → unix socket), stored repo-style under data/
+      - ./data/mausbot-caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - mausbot_edge:/run/openmausbot
+      - mausbot_caddy_data:/data
+      - mausbot_caddy_config:/config
+
+volumes:
+  # MausBot candidate: runtime sockets (tmpfs, fresh each start) + Caddy state
+  mausbot_edge:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: mode=1777,size=1m
+  mausbot_caddy_data:
+  mausbot_caddy_config:
 

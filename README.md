@@ -46,15 +46,19 @@ docker compose up -d
 # Start candidates (shared infra starts automatically with them)
 docker compose --profile zeroclaw up -d        # candidate #1
 docker compose --profile paperclip up -d       # candidate #2
-docker compose --profile zeroclaw --profile paperclip up -d   # both
+docker compose --profile hermes up -d          # candidate #3
+docker compose --profile mausbot up -d         # candidate #4
+docker compose --profile zeroclaw --profile paperclip --profile hermes --profile mausbot up -d  # all
 
 # Equivalent — naming a service enables its profile
-docker compose up -d zeroclaw paperclip
+docker compose up -d zeroclaw paperclip hermes mausbot
 ```
 
 What runs:
 - **zeroclaw** (profile `zeroclaw`, port 42617) - Agent orchestrator (candidate #1)
 - **paperclip** (profile `paperclip`, port 3100) - Agent platform (candidate #2)
+- **hermes** (profile `hermes`, ports 8642/9119) - Hermes Agent by Nous Research (candidate #3)
+- **mausbot** (profile `mausbot`, port 8080) + **mausbot-caddy** - OpenMausBot by mausbot.com (candidate #4, always tracks `latest`)
 - **searxng** (no profile, port 5321) - Web search, shared by all candidates
 
 > **Paperclip first run:** add two secrets to `.env` before starting (see `.env.example`):
@@ -63,6 +67,27 @@ What runs:
 > echo "PAPERCLIP_TOOL_ACTION_SIGNING_SECRET=$(openssl rand -hex 32)" >> .env
 > ```
 > Then start it, open `http://localhost:3100`, and **claim the instance** to create the first admin account. All Paperclip state (instance data, agent files, task workspaces) lives in `data/paperclip/`.
+
+> **Hermes first run:** add secrets to `.env` before starting (see `.env.example`):
+> ```bash
+> echo "HERMES_API_SERVER_KEY=$(openssl rand -hex 32)" >> .env
+> echo "HERMES_DASHBOARD_BASIC_AUTH_USERNAME=admin" >> .env
+> echo "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=$(openssl rand -hex 16)" >> .env
+> echo "HERMES_DASHBOARD_BASIC_AUTH_SECRET=$(openssl rand -hex 32)" >> .env
+> ```
+> Then give it a model — either the interactive wizard (writes provider keys into `data/hermes/.env`):
+> ```bash
+> docker compose --profile hermes run --rm hermes setup
+> ```
+> or a **local endpoint, no account needed** (host Ollama):
+> ```bash
+> docker exec hermes hermes config set model.provider custom
+> docker exec hermes hermes config set model.base_url http://host.docker.internal:11434/v1
+> docker exec hermes hermes config set model.default <ollama-model-with-tools>
+> ```
+> Start it: dashboard at `http://localhost:9119` (basic auth), OpenAI-compatible API at `http://localhost:8642/v1` (bearer key), health at `http://localhost:8642/health`. All Hermes state lives in `data/hermes/`. Web search is pre-wired to the shared SearXNG via `SEARXNG_URL`.
+
+> **MausBot first run:** no secrets — the image tracks `latest` on every `docker compose up` (`pull_policy: always`; note: upstream recommends *pinning* a release before the first start so a `main` build never writes your data — we chose `latest` deliberately, data lives in `./data/mausbot` and survives restarts/recreates regardless). Start it, then open `http://localhost:8080` (loopback-only) and **pair a device** (desktop app "Connect to another computer", or `docker compose exec mausbot openmausbot pair --label "<name>"`). Engine CLIs are **not baked into the published image** — after pairing install/sign in engines via Settings → AI → Providers. All state lives in `data/mausbot/`; the official Caddy sidecar (`mausbot-caddy`) fronts the loopback-only server.
 
 ### 5. Verify Infrastructure
 ```bash
@@ -73,6 +98,8 @@ docker compose ps
 curl "http://localhost:5321/search?q=test&format=json"
 curl http://localhost:42617/health
 curl -o /dev/null -w "%{http_code}\n" http://localhost:3100
+curl http://localhost:8642/health
+curl http://localhost:8080/api/health
 ```
 
 If all checks pass, your infrastructure is up and running. Continue to [YOUR_FIRST_AGENT_SETUP.md](docs/YOUR_FIRST_AGENT_SETUP.md) to configure agents, models, channels, and skills.
