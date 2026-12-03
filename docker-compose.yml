@@ -11,7 +11,9 @@ services:
     container_name: zeroclaw-test
     restart: unless-stopped
     ports:
-      - "42617:42617"
+      # Parameterised (was hard-coded): two stacks on one host must not fight
+      # over it — prod publishes the same gateway port.
+      - "${ZEROCLAW_PORT:-42617}:${ZEROCLAW_PORT:-42617}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
@@ -145,12 +147,25 @@ services:
   # ./data/mausbot so restarts/recreates/pulls never lose data (same as #1–#3).
   # The server binds loopback inside its container + unix sockets, so a Caddy
   # sidecar (official deploy/local/Caddyfile) fronts it and publishes the port.
+  #
+  # UPGRADING (learned in prod): GHCR tags lag releases — v0.1.191/v0.1.192 were
+  # never published as tags — so after every pull verify the image really is the
+  # release you think it is:
+  #   docker inspect ghcr.io/milind-soni/openmausbot:latest \
+  #     --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
+  # and compare it with the release tag on GitHub. Before the first upgrade of an
+  # existing install, copy the settings file: config.json → config.json.pre-<ver>
+  # (MausBot also keeps the last 10 config.json.bak.<ts> itself).
   mausbot:
     profiles: ["mausbot"]
     image: ghcr.io/milind-soni/openmausbot:latest
     pull_policy: always
     container_name: mausbot
     restart: unless-stopped
+    # As in prod: run as the host user, or ./data/mausbot is written root-owned
+    # and the host user can no longer read, back up or delete it (had to delete
+    # root-owned files through a throwaway container in prod).
+    user: "${UID}:${GID}"
     # Browser process hygiene (official compose): init reaps exited Chrome parents,
     # shm_size gives bots' browsers shared memory
     init: true
@@ -166,9 +181,13 @@ services:
       - OMB_WEBHOOK_PORT=8800
       - OMB_TUNNEL_SOCKET=/run/openmausbot/http.sock
       - OMB_WEBHOOK_SOCKET=/run/openmausbot/hooks.sock
-      # Pairing links / webhook URLs point at the Caddy sidecar's published port
-      - OMB_PUBLIC_URL=http://localhost:${MAUSBOT_PORT:-8080}
-      - OMB_WEBHOOK_PUBLIC_URL=http://localhost:${MAUSBOT_PORT:-8080}
+      # Pairing links / webhook URLs point at the Caddy sidecar's published port.
+      # OMB_WEBHOOK_PUBLIC_URL is what the Bot API card advertises to *other*
+      # installs (/hooks/api/bots/<botId>/messages) — localhost is unreachable
+      # from another machine, so override it with a tailnet address when
+      # cross-server calls are wanted (prod uses the node's *.ts.net name).
+      - OMB_PUBLIC_URL=${OMB_PUBLIC_URL:-http://localhost:${MAUSBOT_PORT:-8080}}
+      - OMB_WEBHOOK_PUBLIC_URL=${OMB_WEBHOOK_PUBLIC_URL:-http://localhost:${MAUSBOT_PORT:-8080}}
       - OMB_SERVER_NAME=${MAUSBOT_SERVER_NAME:-mausbot-clawbots}
       - TZ=${TZ}
     deploy:
@@ -199,11 +218,47 @@ services:
       # MAUSBOT_BIND if you deliberately need LAN access
       - "${MAUSBOT_BIND:-127.0.0.1}:${MAUSBOT_PORT:-8080}:80"
     volumes:
-      # Official local Caddyfile (plain HTTP → unix socket), stored repo-style under data/
-      - ./data/mausbot-caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Tracked in the repo (NOT under data/, which is gitignored) — a fresh
+      # clone must be able to start this sidecar. It routes /hooks/* to the
+      # webhook receiver socket (Bot API + inbound hooks) and everything else to
+      # the harness socket; without that split, Bot API calls 404 at the front door.
+      - ./mausbot-caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - mausbot_edge:/run/openmausbot
       - mausbot_caddy_data:/data
       - mausbot_caddy_config:/config
+
+  # ── Tailnet access (profile: tailscale) ─────────────────────────
+  # What works in prod: a tailnet identity for this host is what makes remote
+  # access, pairing links and cross-server Bot API calls possible at all —
+  # without it nothing outside this machine can reach the stack.
+  #
+  # Profile-gated (unlike searxng) because it needs TS_AUTHKEY from the Tailscale
+  # admin console, and `${VAR:?…}` is interpolated for the WHOLE compose file —
+  # making it required would break every other compose command on a machine that
+  # has no key. Start with: docker compose --profile tailscale up -d
+  tailscale:
+    profiles: ["tailscale"]
+    image: tailscale/tailscale:latest
+    container_name: tailscale
+    hostname: ${TS_HOSTNAME:-clawbot-dev}
+    network_mode: host
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY:-}
+      - TS_STATE_DIR=/var/lib/tailscale
+    volumes:
+      # Relative paths resolve against this compose file, so the node's identity
+      # lands in ./data/tailscale — gitignored, like all runtime state.
+      - ${TS_STATE_DIR:-./data/tailscale}:/var/lib/tailscale
+    cap_add:
+      - net_admin
+      - net_raw
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "tailscale", "status"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
 
 volumes:
   # MausBot candidate: runtime sockets (tmpfs, fresh each start) + Caddy state

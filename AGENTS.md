@@ -44,6 +44,14 @@ docker compose logs <service-name>
 bash tests/test-services.sh
 ```
 
+## Operations
+
+Operational lessons from running this stack in **prod** on the same host —
+MausBot upgrades (GHCR tags lag releases), Bot API exposure over the tailnet,
+backups, Docker/host gotchas, and why no TTS ships here — are in
+[`docs/OPERATIONS.md`](docs/OPERATIONS.md). Read it before adding a service that
+touches ports, sockets, bind mounts, or anything that synthesizes speech.
+
 ## Environment Variables
 
 Refer to `.env.example` for all configurable options:
