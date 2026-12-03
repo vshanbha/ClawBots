@@ -156,6 +156,40 @@ else
   result "$FAIL" "Container" "not running (shared infra: docker compose up -d)"
 fi
 
+# ─── Speech — STT + TTS (shared infrastructure) ────────────────
+
+log "Speech (shared infrastructure, STT + TTS)"
+
+if docker ps --format '{{.Names}}' | grep -q '^speech$'; then
+  result "$PASS" "Container" "running"
+
+  MODELS_CODE=$(curl -s -o /dev/null -w "%{http_code}" -m 10 http://localhost:9001/v1/models 2>/dev/null) || MODELS_CODE="000"
+  if [ "$MODELS_CODE" = "200" ]; then
+    result "$PASS" "Models endpoint" "HTTP $MODELS_CODE"
+  else
+    result "$FAIL" "Models endpoint" "HTTP $MODELS_CODE (first request may still be pulling models)"
+  fi
+
+  if docker exec speech test -d /var/cache/speaches 2>/dev/null; then
+    result "$PASS" "Model cache mount" "/var/cache/speaches accessible (data/speech persists)"
+  else
+    result "$WARN" "Model cache mount" "could not verify /var/cache/speaches"
+  fi
+else
+  result "$FAIL" "Container" "not running (shared infra: docker compose up -d)"
+fi
+
+# ─── Chatterbox (native host process, voice cloning / emotion) ─
+
+log "Chatterbox (native host process)"
+
+CHATTERBOX_CODE=$(curl -s -o /dev/null -w "%{http_code}" -m 5 http://localhost:8004/api/ui/initial-data 2>/dev/null) || CHATTERBOX_CODE="000"
+case "$CHATTERBOX_CODE" in
+  200) result "$PASS" "Server" "HTTP 200 on :8004" ;;
+  000) result "$WARN" "Server" "not running (start with: ops/chatterbox.sh start)" ;;
+  *)   result "$FAIL" "Server" "HTTP $CHATTERBOX_CODE on :8004" ;;
+esac
+
 # ─── Summary ───────────────────────────────────────────────────
 
 log "Summary"

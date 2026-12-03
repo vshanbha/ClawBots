@@ -101,6 +101,47 @@ services:
       - GRANIAN_PORT=${SEARXNG_PORT}
       - TZ=${TZ}
 
+  # ── Speech: STT + fast TTS fallback (shared infra, no profile) ─
+  # OpenAI-compatible endpoints for all bots (both are plain OpenAI SDK calls):
+  #   STT: POST /v1/audio/transcriptions   (faster-whisper)
+  #   TTS: POST /v1/audio/speech           (Piper/Kokoro — sub-second, EN + HI)
+  # Voice cloning / emotion is Chatterbox — a NATIVE host process, not a
+  # container: Docker on macOS runs containers in a Linux VM that never sees
+  # the Apple GPU, so a containerised Chatterbox reproduces the prod numbers
+  # (~15 s/short reply). See docs/OPERATIONS.md §Voice.
+  speech:
+    image: ghcr.io/speaches-ai/speaches:latest-cpu
+    container_name: speech
+    restart: unless-stopped
+    ports:
+      # Loopback-first, same convention as MAUSBOT_BIND: widen with
+      # SPEECH_BIND=0.0.0.0 for LAN/tailnet-direct, or use `tailscale serve`
+      # (docs/OPERATIONS.md §Voice) to publish over the tailnet.
+      - "${SPEECH_BIND:-127.0.0.1}:${SPEECH_PORT:-9001}:8000"
+    volumes:
+      # Model cache (whisper + TTS voices) persists under data/ (gitignored)
+      - ./data/speech:/var/cache/speaches
+      # Friendly model names for the bots (kokoro, whisper-small, …) — tracked
+      # in the repo like the old whisper/model_aliases.json (data/ is gitignored)
+      - ./speech/model_aliases.json:/home/ubuntu/speaches/model_aliases.json:ro
+    environment:
+      - HF_HOME=/var/cache/speaches
+      - TZ=${TZ}
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
   # ── Candidate #2 (profile: paperclip) ─────────────────────────
   paperclip:
     profiles: ["paperclip"]

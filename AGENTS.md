@@ -11,7 +11,16 @@ ZeroClaw (candidate #1) ─→ SearXNG (search)
 Paperclip (candidate #2) ─→ SearXNG (search, via host)
 Hermes (candidate #3) ────→ SearXNG (search, via SEARXNG_URL)
 MausBot (candidate #4) ───→ own tooling (Caddy sidecar; no SearXNG wiring yet)
+All candidates ──────────→ speech (speaches: OpenAI STT /v1/audio/transcriptions,
+                               fast Piper/Kokoro TTS /v1/audio/speech)
+All candidates ──────────→ Chatterbox (native host process, voice cloning/emotion;
+                               http://host.docker.internal:8004/v1 — NOT in compose,
+                               see docs/OPERATIONS.md §Voice)
 ```
+
+Shared infra (`searxng`, `speech`) has **no profile** — always available to all
+agent platforms. Chatterbox runs natively via `ops/chatterbox.sh` because a
+container on macOS can never reach the Apple GPU.
 
 All services are configured via `.env` and are gated by **compose profiles**.
 

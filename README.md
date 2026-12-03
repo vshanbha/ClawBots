@@ -40,7 +40,7 @@ ollama pull lfm3:latest
 Services are split by **profiles** — shared infrastructure has no profile, each agent candidate has its own:
 
 ```bash
-# Shared infrastructure only (searxng — available to all agent platforms)
+# Shared infrastructure only (searxng + speech — available to all agent platforms)
 docker compose up -d
 
 # Start candidates (shared infra starts automatically with them)
@@ -60,6 +60,7 @@ What runs:
 - **hermes** (profile `hermes`, ports 8642/9119) - Hermes Agent by Nous Research (candidate #3)
 - **mausbot** (profile `mausbot`, port 8080) + **mausbot-caddy** - OpenMausBot by mausbot.com (candidate #4, always tracks `latest`)
 - **searxng** (no profile, port 5321) - Web search, shared by all candidates
+- **speech** (no profile, port 9001, loopback) - OpenAI-compatible **STT + fast TTS** (faster-whisper + Piper/Kokoro), shared by all candidates
 
 > **Paperclip first run:** add two secrets to `.env` before starting (see `.env.example`):
 > ```bash
@@ -89,6 +90,20 @@ What runs:
 
 > **MausBot first run:** no secrets — the image tracks `latest` on every `docker compose up` (`pull_policy: always`; note: upstream recommends *pinning* a release before the first start so a `main` build never writes your data — we chose `latest` deliberately, data lives in `./data/mausbot` and survives restarts/recreates regardless). Start it, then open `http://localhost:8080` (loopback-only) and **pair a device** (desktop app "Connect to another computer", or `docker compose exec mausbot openmausbot pair --label "<name>"`). Engine CLIs are **not baked into the published image** — after pairing install/sign in engines via Settings → AI → Providers. All state lives in `data/mausbot/`; the official Caddy sidecar (`mausbot-caddy`) fronts the loopback-only server.
 
+### Voice pipeline (STT + TTS)
+
+Two engines, both OpenAI-compatible, split by measured role (details: [`docs/OPERATIONS.md`](docs/OPERATIONS.md) §Voice):
+
+- **speech** (compose, shared infra, `http://localhost:9001/v1`): **STT** via `POST /v1/audio/transcriptions` (faster-whisper) and **fast TTS** via `POST /v1/audio/speech` (Piper/Kokoro — sub-second, `en_GB-alan-medium` + `hi_IN-priyamvada-medium` for EN/HI). First request downloads models into `data/speech/`.
+- **Chatterbox** (native host process, `http://host.docker.internal:8004/v1`): primary **TTS** — voice cloning, emotion control, `[laugh]`-style tags. Default engine is **Multilingual** (23 languages incl. Hindi, ~10–31 s warm on this Air); the **Turbo** engine (~4 s, English-only) can be hot-swapped in the Web UI or via `model.repo_id` in `data/chatterbox/server/config.yaml` + restart. **Never switch engines by passing a different `model` in an API request** — it blocks the server (see `docs/OPERATIONS.md` §Voice). **Not in compose** — Docker on macOS can never reach the Apple GPU. Manage with `ops/chatterbox.sh setup|start|stop|status` (launchd, survives reboots; state in `data/chatterbox/`).
+
+Tailnet access (host Tailscale app; both binds stay loopback):
+```bash
+tailscale serve --bg --https=8443 http://127.0.0.1:9001   # speech
+tailscale serve --bg --https=8444 http://127.0.0.1:8004   # chatterbox
+# → https://<node>.<tailnet>.ts.net:8443/v1  and  :8444/v1
+```
+
 ### 5. Verify Infrastructure
 ```bash
 # Check all containers
@@ -100,6 +115,8 @@ curl http://localhost:42617/health
 curl -o /dev/null -w "%{http_code}\n" http://localhost:3100
 curl http://localhost:8642/health
 curl http://localhost:8080/api/health
+curl http://localhost:9001/v1/models          # speech (STT+TTS)
+curl http://localhost:8004/api/ui/initial-data # chatterbox (if running)
 ```
 
 If all checks pass, your infrastructure is up and running. Continue to [YOUR_FIRST_AGENT_SETUP.md](docs/YOUR_FIRST_AGENT_SETUP.md) to configure agents, models, channels, and skills.

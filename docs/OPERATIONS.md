@@ -118,15 +118,68 @@ transfer finished because no error was printed.
 
 ---
 
-## Voice (TTS)
+## Voice (STT / TTS)
 
-This blueprint ships **no TTS**, deliberately — prod removed Chatterbox for cause:
+Two engines, deliberately split — each has a measured role:
 
-| | |
-|---|---|
-| Chatterbox (removed from prod) | ~15 s for a short reply, ~65 s for 400 chars at ~390 % of its CPU cap on this host |
-| `system` voices | **not available on Linux** — `systemVoicesAvailable()` returns true only for `darwin`/`win32`, and the image ships no speech binaries |
-| ElevenLabs (shared key) | can **list** voices but not synthesise — a restricted key needs the *Text to Speech* permission |
+| service | engines | endpoints | role |
+|---|---|---|---|
+| `speech` (container, shared infra) | faster-whisper (STT) + Piper/Kokoro (TTS) | OpenAI-compatible `POST /v1/audio/transcriptions`, `POST /v1/audio/speech` | STT default + instant TTS fallback (`en_GB-alan-medium` + `hi_IN-priyamvada-medium`), real-time+ on CPU |
+| Chatterbox (native host process) | **Multilingual** (default) / Turbo (EN-only, faster) on MPS | `http://host.docker.internal:8004/v1` | primary TTS: voice cloning, emotion, `[laugh]` tags; ~10–31 s warm |
 
-So a fresh provision has no spoken replies until a working engine is chosen
-deliberately. Revisit only if voice becomes a requirement.
+### Why Chatterbox is NOT a compose service (measured, not guessed)
+
+| path | short reply | notes |
+|---|---|---|
+| prod, GPU-less box, CPU container | **~15 s** (~65 s / 400 chars, 390 % CPU cap) | the numbers that got it removed |
+| container on **this Mac** | ~same | Docker on macOS runs containers in a Linux VM that never sees the Apple GPU — no Metal passthrough, no equivalent of the NVIDIA container toolkit. A containerised Chatterbox here reproduces the prod numbers. |
+| native + PyTorch **MPS**, Multilingual engine (what runs) | **~10–31 s** warm (measured on this MacBook Air; first-ever call ~34 s) | the deliberate exception to "everything in compose"; covers EN + HI |
+| native + MPS, Turbo engine (opt-in) | ~4–5 s warm | faster English-only alternative — switch via UI dropdown or `model.repo_id` + restart (never per-request `model`) |
+| native + CoreML/ONNX **Turbo** port | ~1.0–1.5 s | English-only — no Hindi; upgrade path if EN latency ever matters |
+
+Also ruled out earlier: `system` voices (not available in Linux containers —
+`systemVoicesAvailable()` is true only for darwin/win32, and the image ships no
+speech binaries) and ElevenLabs (a restricted key can list voices but not
+synthesize — it needs the *Text to Speech* permission).
+
+### Operations
+
+- **The server serializes everything behind one generation.** While any
+  synthesis runs, *all* other endpoints hang — UI data, `/v1/audio/voices`
+  (looks like "there are no voices"), other API calls — until it completes
+  (measured: a throttled long run blocked everything for 320 s). Not
+  engine-specific; plan for one-at-a-time usage, and don't diagnose an empty
+  voice dropdown while a generation is in flight.
+- **Engine switching: UI dropdown or `model.repo_id` + restart ONLY.** Passing a
+  different `model` in a `/v1/audio/speech` request while another engine is
+  loaded triggers a blocking hot-swap: the request hangs (300 s+ timeout seen),
+  and the server stops answering other callers until the load finishes. Measured
+  the hard way — switch engines the clean way.
+- **Hindi is verified working** (2026-12-03): Multilingual generated a Hindi
+  sentence that whisper transcribed back as Hindi (auto-detect romanized
+  *"Namaste, yet chatterbox hey…"*; forced `language=hi` returned Devanagari).
+  **Hindi is the default language** — `generation_defaults.language: hi` (set
+  from the UI; the UI selector persists to this key, not `ui_state`), and
+  API calls that omit `language` are Hindi: verified both directions (Hindi
+  text → Hindi audio, English text → clean English — the model infers from the
+  text, `language` is only a hint). Quality check by ear: `afplay` the sample —
+  whisper-small's Hindi transcript was slightly garbled, which is as likely its
+  own weakness as the audio's.
+- **Latency degrades hard under sustained use** (Air thermals): ~24 s warm →
+  138 s after an hour of continuous generation. Let it idle before diagnosing
+  any latency regression.
+- Chatterbox is managed by `ops/chatterbox.sh` (`setup|start|stop|status`) and
+  a launchd plist (`ops/dev.clawbots.chatterbox.plist`) so it survives reboots;
+  state lives in `data/chatterbox/` (HF cache, voices, logs, config).
+- Tailnet access for both engines uses the host Tailscale app (this Mac already
+  has a tailnet identity — the `tailscale` compose profile is for hosts without
+  it):
+  ```bash
+  tailscale serve --bg --https=8443 http://127.0.0.1:9001   # speech (STT+TTS)
+  tailscale serve --bg --https=8444 http://127.0.0.1:8004   # chatterbox
+  # → https://<node>.<tailnet>.ts.net:8443/v1  and  :8444/v1
+  ```
+- Neither engine has auth: tailnet ACLs are the security boundary; keep the
+  binds loopback unless LAN exposure is deliberate (`SPEECH_BIND`).
+- First `speech` request pulls whisper + voice models into `data/speech/`
+  (HF cache); first Chatterbox start pulls ~4 GB into `data/chatterbox/`.
