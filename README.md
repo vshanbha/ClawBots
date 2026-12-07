@@ -94,13 +94,13 @@ What runs:
 
 Two engines, both OpenAI-compatible, split by measured role (details: [`docs/OPERATIONS.md`](docs/OPERATIONS.md) §Voice):
 
-- **speech** (compose, shared infra, `http://localhost:9001/v1`): **STT** via `POST /v1/audio/transcriptions` (faster-whisper) and **fast TTS** via `POST /v1/audio/speech` (Piper/Kokoro — sub-second, `en_GB-alan-medium` + `hi_IN-priyamvada-medium` for EN/HI). First request downloads models into `data/speech/`.
-- **Chatterbox** (native host process, `http://host.docker.internal:8004/v1`): primary **TTS** — voice cloning, emotion control, `[laugh]`-style tags. Default engine is **Multilingual** (23 languages incl. Hindi, ~10–31 s warm on this Air); the **Turbo** engine (~4 s, English-only) can be hot-swapped in the Web UI or via `model.repo_id` in `data/chatterbox/server/config.yaml` + restart. **Never switch engines by passing a different `model` in an API request** — it blocks the server (see `docs/OPERATIONS.md` §Voice). **Not in compose** — Docker on macOS can never reach the Apple GPU. Manage with `ops/chatterbox.sh setup|start|stop|status` (launchd, survives reboots; state in `data/chatterbox/`).
+- **speech** (compose, shared infra, `http://localhost:9001/v1`): **STT** via `POST /v1/audio/transcriptions` (faster-whisper) and **TTS** via `POST /v1/audio/speech` (Kokoro-82M — 54 voices incl. 4 Hindi, per-language, 4–14 s; Piper was removed earlier). **Since 2026-12-06 this is MausBot's voice backend** — model id `tts-1`, tailnet `:8444` (see [`docs/OPERATIONS.md`](docs/OPERATIONS.md) §Voice · *Kokoro swap*). First request downloads models into `data/speech/`.
+- **Chatterbox** (native host process, `http://host.docker.internal:8004/v1`): **idle fallback since 2026-12-06** — MausBot's voice moved to Kokoro (tail-hallucination bug upstream + 15–45 s latency, see `docs/OPERATIONS.md` §Voice). Still what Kokoro can't do: **voice cloning, emotion control, `[laugh]`-style tags** across 23 languages incl. Hindi (Multilingual, ~10–31 s warm on this Air); the **Turbo** engine (~4 s, English-only) can be hot-swapped in the Web UI or via `model.repo_id` in `data/chatterbox/server/config.yaml` + restart. **Never switch engines by passing a different `model` in an API request** — it blocks the server (see `docs/OPERATIONS.md` §Voice). **Not in compose** — Docker on macOS can never reach the Apple GPU. Manage with `ops/chatterbox.sh setup|start|stop|status` (launchd, survives reboots; state in `data/chatterbox/`).
 
 Tailnet access (host Tailscale app; both binds stay loopback):
 ```bash
 tailscale serve --bg --https=8443 http://127.0.0.1:9001   # speech
-tailscale serve --bg --https=8444 http://127.0.0.1:8004   # chatterbox
+tailscale serve --bg --https=8444 http://127.0.0.1:9001   # speech (Kokoro for MausBot; was chatterbox — see OPERATIONS §Voice)
 # → https://<node>.<tailnet>.ts.net:8443/v1  and  :8444/v1
 ```
 

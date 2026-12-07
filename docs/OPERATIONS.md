@@ -124,8 +124,8 @@ Two engines, deliberately split — each has a measured role:
 
 | service | engines | endpoints | role |
 |---|---|---|---|
-| `speech` (container, shared infra) | faster-whisper (STT) + Piper/Kokoro (TTS) | OpenAI-compatible `POST /v1/audio/transcriptions`, `POST /v1/audio/speech` | STT default + instant TTS fallback (`en_GB-alan-medium` + `hi_IN-priyamvada-medium`), real-time+ on CPU |
-| Chatterbox (native host process) | **Multilingual** (default) / Turbo (EN-only, faster) on MPS | `http://host.docker.internal:8004/v1` | primary TTS: voice cloning, emotion, `[laugh]` tags; ~10–31 s warm |
+| `speech` (container, shared infra) | faster-whisper (STT) + Kokoro (TTS; the Piper fallbacks noted earlier are not currently installed) | OpenAI-compatible `POST /v1/audio/transcriptions`, `POST /v1/audio/speech` | STT default + **MausBot's TTS since 2026-12-06** (`model: tts-1`, Hindi voices `hm_*`/`hf_*`), 4–14 s |
+| Chatterbox (native host process) | **Multilingual** (default) / Turbo (EN-only, faster) on MPS | `http://host.docker.internal:8004/v1` | **idle fallback since 2026-12-06** (see *Kokoro swap* below): voice cloning, emotion, `[laugh]` tags; ~10–31 s warm; known tail-hallucination issue |
 
 ### Why Chatterbox is NOT a compose service (measured, not guessed)
 
@@ -176,10 +176,59 @@ synthesize — it needs the *Text to Speech* permission).
   it):
   ```bash
   tailscale serve --bg --https=8443 http://127.0.0.1:9001   # speech (STT+TTS)
-  tailscale serve --bg --https=8444 http://127.0.0.1:8004   # chatterbox
+  tailscale serve --bg --https=8444 http://127.0.0.1:9001   # speech (Kokoro TTS for MausBot — was chatterbox :8004, see Kokoro swap)
   # → https://<node>.<tailnet>.ts.net:8443/v1  and  :8444/v1
   ```
 - Neither engine has auth: tailnet ACLs are the security boundary; keep the
   binds loopback unless LAN exposure is deliberate (`SPEECH_BIND`).
 - First `speech` request pulls whisper + voice models into `data/speech/`
   (HF cache); first Chatterbox start pulls ~4 GB into `data/chatterbox/`.
+
+### Kokoro swap (2026-12-06): MausBot's voice now runs on `speech`
+
+Chatterbox remains installed but **idle** on loopback `:8004`. MausBot's
+voice path moved to Kokoro after Chatterbox burned too often in real use —
+measured, not guessed:
+
+- **The tail disturbance is a model-level bug, not configuration.** After text
+  alignment completes the sampler keeps emitting — a junk burst ~0.5 s after
+  the sentence (speech ends → gap → full-volume burst → cut). Reported upstream
+  and still open: resemble-ai/chatterbox **#287** (canonical), #388, #271.
+  Sampling knobs do not mitigate (measured failure rates on the same text:
+  stock 1/5, `temperature 0.6` 0/6 burst + 1/6 hard-cut, `cfg_weight 0.8` 2/5).
+  A generation-side trim at the analyzer's own `completed_at` fixed 5/5 in
+  testing — deliberately **not** applied here (no patches on a pinned
+  dependency); revisit if upstream wants it.
+- **Intermittent HTTP 500 on longer replies.** The OpenAI endpoint derives
+  `chunk_seed = seed + i`, so chunk 2 of any >120-char request gets a *fixed*
+  seed; a sampler runaway at that seed (force-EOS at exactly step 391 every
+  time) overruns the mel past the vocoder's MPS limit
+  (`NotImplementedError: Output channels > 65536`) and fails the whole request
+  — 5/5 measured. `PYTORCH_ENABLE_MPS_FALLBACK=1` does **not** cover that
+  shape check (verified on torch 2.5.1, env var present in the process).
+- **Latency:** 15–45 s per reply on MPS (Air thermals degrade further under
+  sustained use) vs 4–14 s for Kokoro.
+
+What changed:
+
+- **Tailnet:** `tailscale serve --bg --https=8444 http://127.0.0.1:9001` —
+  the port MausBot is configured with now proxies `speech`.
+- **MausBot config (exactly one field):** provider stays `chatterbox` — that
+  client is generic OpenAI-compatible (`POST /v1/audio/speech` +
+  `GET /v1/audio/voices`, no key; "running Chatterbox" is only the docs'
+  wording). The **model id is now `tts-1`** (repo-tracked alias →
+  `speaches-ai/Kokoro-82M-v1.0-ONNX` in `speech/model_aliases.json`; speaches
+  404s unknown ids such as the old default `chatterbox-turbo`).
+- **Voices are per-language** — 4 Hindi (`hm_omega`/`hm_psi` male,
+  `hf_alpha`/`hf_beta` female), 28 English, plus es/fr/it/ja/pt/zh. Circuit
+  uses **`hm_omega`**; Chatterbox's `Alexander.wav` is rejected with 422.
+  No cloning/emotion; mixed Hinglish keeps Hindi flowing but Hindi-accents
+  English words (whisper round-trip confirmed). Kokoro is feedforward, so the
+  Chatterbox tail-hallucination class cannot occur.
+- **Idle unload:** speaches offloads the model after 300 s idle — the first
+  request after a quiet spell pays ~10–20 s warm-up (log: *"Model … scheduling
+  offload"*).
+
+**Revert** (two fields + one command): `tailscale serve --bg --https=8444
+http://127.0.0.1:8004`, clear MausBot's model id, set the bot voice back to a
+Chatterbox voice (e.g. `Alexander.wav`), `ops/chatterbox.sh start`.
