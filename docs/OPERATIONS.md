@@ -232,3 +232,23 @@ What changed:
 **Revert** (two fields + one command): `tailscale serve --bg --https=8444
 http://127.0.0.1:8004`, clear MausBot's model id, set the bot voice back to a
 Chatterbox voice (e.g. `Alexander.wav`), `ops/chatterbox.sh start`.
+
+**Speed levers for Kokoro (measured 2026-12-11; reverted — voice sees light use):**
+
+- Raising `deploy.limits.cpus: '2' → '4'` gave **2.3×** on synthesis
+  (warm 9–10 s → 4.2–4.6 s for a 5.9 s clip; short clips ~2.5 s). Near-linear
+  on this 10-core box (4P+6E). First lever to pull if voice latency matters.
+- The idle-unload penalty is real but small: ONNX session re-init ≈ 1.5–2 s on
+  top of synthesis (first reply after >5 min quiet). To disable it on the
+  current image set **`WHISPER__TTL=-1`** — Kokoro's TTL is wired to
+  `config.whisper.ttl` (upstream's own `# HACK`, `dependencies.py:63`);
+  `TTS_MODEL_TTL=-1` is the documented knob in newer speaches (unknown env
+  vars are ignored today, effective after the next image update).
+- **GPU access is impossible while containerised:** Docker on macOS runs a
+  Linux VM with no Metal/CoreML (no Apple equivalent of `--gpus`; verified:
+  the container's onnxruntime offers only `CPUExecutionProvider`). The only
+  door is a native install where ONNX Runtime's CoreML EP reaches GPU/ANE —
+  at the cost of leaving compose (the same tradeoff that made Chatterbox
+  native). Realistic gain for an 82M int8 model: ~1.5–3× on synthesis only —
+  and by now the agent turn, not TTS, dominates reply latency, so the
+  end-to-end win would be small.
