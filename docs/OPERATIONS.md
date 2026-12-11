@@ -244,11 +244,40 @@ Chatterbox voice (e.g. `Alexander.wav`), `ops/chatterbox.sh start`.
   `config.whisper.ttl` (upstream's own `# HACK`, `dependencies.py:63`);
   `TTS_MODEL_TTL=-1` is the documented knob in newer speaches (unknown env
   vars are ignored today, effective after the next image update).
-- **GPU access is impossible while containerised:** Docker on macOS runs a
+- **GPU access is impossible while containerised** — Docker on macOS runs a
   Linux VM with no Metal/CoreML (no Apple equivalent of `--gpus`; verified:
-  the container's onnxruntime offers only `CPUExecutionProvider`). The only
-  door is a native install where ONNX Runtime's CoreML EP reaches GPU/ANE —
-  at the cost of leaving compose (the same tradeoff that made Chatterbox
-  native). Realistic gain for an 82M int8 model: ~1.5–3× on synthesis only —
-  and by now the agent turn, not TTS, dominates reply latency, so the
-  end-to-end win would be small.
+  the container's onnxruntime offers only `CPUExecutionProvider`). A native
+  install *can* reach CoreML — **tested 2026-12-11: it buys nothing.**
+  CoreML on: 1.66–1.79 s warm; CoreML excluded: 1.64–1.68 s — identical
+  (CoreML lists the provider but falls back to CPU for this model). Native's
+  advantage over the container is CPU quota + no VM, not GPU.
+
+**Latency battery (2026-12-11): text→voice target 1–2 s** — same Hindi
+sentence (5.9 s audio), warm:
+
+| path | warm | notes |
+|---|---|---|
+| speaches container, 2 CPU *(as shipped)* | ~9.5 s | current config |
+| speaches container, 4 CPU | ~4.5 s | one-line, reverted (light use) |
+| native speaches, 10 cores, no VM | **1.65 s** | same API/voices; leaves compose |
+| native + CoreML (GPU/ANE) | 1.66–1.79 s | GPU adds ~0% (see above) |
+| Piper `hi_IN-priyamvada`, native lib | **0.12 s** (46× realtime) | library only, no server |
+| Piper inside speaches container (en voice) | **0.88 s** | exact OpenAI endpoint + `/v1/audio/voices` listing ✓ |
+
+**Piper's one gap: Hindi is unavailable inside speaches.** speaches-ai
+publishes 124 piper voice repos on HF — none `hi_IN` — and
+`POST /v1/models/rhasspy%2Fpiper-voices` answers `"not found"` (multi-voice
+repo not fetchable by id). Two compliant paths if Hindi piper is ever wanted:
+(a) upstream request to publish `speaches-ai/piper-hi_IN-priyamvada-medium`
+(their pipeline already publishes the rest → zero architecture change), or
+(b) one off-the-shelf OpenAI-shaped wrapper service
+(`kamilkrawiec/piper-tts-http-server` auto-downloads the voice;
+`agjs/voicebox` runs piper+kokoro) — no custom glue.
+
+**Status: Kokoro native + speaches is the leading candidate** (1.65 s, same
+API, same voices, same quality) — but undecided, deliberately *not*
+implemented; it would be a second native exception alongside Chatterbox.
+To recreate the native test: `git clone speaches && uv sync`, then
+`HF_HOME=<repo>/data/speech .venv/bin/python -m uvicorn --factory
+--host 127.0.0.1 --port 9002 speaches.main:create_app`; for the CPU control
+add `UNSTABLE_ORT_OPTS__EXCLUDE_PROVIDERS='["CoreMLExecutionProvider"]'`.
