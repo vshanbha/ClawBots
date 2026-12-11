@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Template only — ops/chatterbox.sh start generates the real agent with
+  Template only — archive/chatterbox.sh start generates the real agent with
   absolute paths for this machine (and keeps it out of git by living in
   ~/Library/LaunchAgents). Kept here as documentation of the wiring:
   Chatterbox runs NATIVE (GPU/MPS), never in a container — see
@@ -12,7 +12,7 @@
   <key>Label</key><string>dev.clawbots.chatterbox</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/ABS/PATH/ClawBots/ops/chatterbox.sh</string>
+    <string>/ABS/PATH/ClawBots/archive/chatterbox.sh</string>
     <string>run</string>
   </array>
   <key>WorkingDirectory</key><string>/ABS/PATH/ClawBots/data/chatterbox/server</string>

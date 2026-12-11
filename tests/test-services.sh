@@ -186,7 +186,7 @@ log "Chatterbox (native host process)"
 CHATTERBOX_CODE=$(curl -s -o /dev/null -w "%{http_code}" -m 5 http://localhost:8004/api/ui/initial-data 2>/dev/null) || CHATTERBOX_CODE="000"
 case "$CHATTERBOX_CODE" in
   200) result "$PASS" "Server" "HTTP 200 on :8004" ;;
-  000) result "$WARN" "Server" "not running (start with: ops/chatterbox.sh start)" ;;
+  000) result "$WARN" "Server" "not running (start with: archive/chatterbox.sh start)" ;;
   *)   result "$FAIL" "Server" "HTTP $CHATTERBOX_CODE on :8004" ;;
 esac
 

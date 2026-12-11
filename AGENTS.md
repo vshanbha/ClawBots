@@ -19,7 +19,8 @@ All candidates ──────────→ Chatterbox (native host process
 ```
 
 Shared infra (`searxng`, `speech`) has **no profile** — always available to all
-agent platforms. Chatterbox runs natively via `ops/chatterbox.sh` because a
+agent platforms. Chatterbox runs natively via `archive/chatterbox.sh` (archived
+2026-12-11) because a
 container on macOS can never reach the Apple GPU.
 
 All services are configured via `.env` and are gated by **compose profiles**.

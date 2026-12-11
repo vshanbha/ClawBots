@@ -7,7 +7,7 @@
 # (~15 s per short reply — docs/OPERATIONS.md §Voice). Native + MPS runs it
 # at 2–3× CPU speed.
 #
-# Usage: ops/chatterbox.sh setup|run|start|stop|status|logs
+# Usage: archive/chatterbox.sh setup|run|start|stop|status|logs
 #   setup  first-time install (clones pinned release, builds venv via uv)
 #   run    foreground server (what launchd invokes)
 #   start  load the launchd agent (survives reboots)
@@ -100,14 +100,14 @@ YAML
 
   echo ""
   echo "setup done. Next:"
-  echo "  ops/chatterbox.sh start     # launchd agent (survives reboots)"
+  echo "  archive/chatterbox.sh start     # launchd agent (survives reboots)"
   echo "  # tailnet exposure:"
   echo "  tailscale serve --bg --https=8444 http://127.0.0.1:$PORT"
 }
 
 # ── run (launchd entrypoint) ───────────────────────────────────
 cmd_run() {
-  [ -x "$VENV/bin/python" ] || { echo "not set up — run: ops/chatterbox.sh setup" >&2; exit 1; }
+  [ -x "$VENV/bin/python" ] || { echo "not set up — run: archive/chatterbox.sh setup" >&2; exit 1; }
   ensure_dirs
   # All model state stays under data/chatterbox (gitignored, backed up) —
   # without this HF would default to ~/.cache/huggingface (learned here).
@@ -123,7 +123,7 @@ cmd_run() {
 
 # ── launchd lifecycle ──────────────────────────────────────────
 cmd_start() {
-  [ -x "$VENV/bin/python" ] || die "not set up — run: ops/chatterbox.sh setup first"
+  [ -x "$VENV/bin/python" ] || die "not set up — run: archive/chatterbox.sh setup first"
   mkdir -p "$HOME/Library/LaunchAgents" "$STATE/logs"
   cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -133,7 +133,7 @@ cmd_start() {
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$DIR/ops/chatterbox.sh</string>
+    <string>$DIR/archive/chatterbox.sh</string>
     <string>run</string>
   </array>
   <key>WorkingDirectory</key><string>$SERVER</string>

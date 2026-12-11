@@ -168,9 +168,12 @@ synthesize — it needs the *Text to Speech* permission).
 - **Latency degrades hard under sustained use** (Air thermals): ~24 s warm →
   138 s after an hour of continuous generation. Let it idle before diagnosing
   any latency regression.
-- Chatterbox is managed by `ops/chatterbox.sh` (`setup|start|stop|status`) and
-  a launchd plist (`ops/dev.clawbots.chatterbox.plist`) so it survives reboots;
-  state lives in `data/chatterbox/` (HF cache, voices, logs, config).
+- Chatterbox is managed by `archive/chatterbox.sh` (`setup|start|stop|status`)
+  and a launchd plist (`archive/dev.clawbots.chatterbox.plist`) so it survives
+  reboots; state lives in `data/chatterbox/` (HF cache, voices, logs, config).
+  **Archived 2026-12-11** — disabled to reclaim the ~6.5 GB its idle process
+  held on an exhausted machine (see `archive/README.md`); resurrect with
+  `archive/chatterbox.sh start`.
 - Tailnet access for both engines uses the host Tailscale app (this Mac already
   has a tailnet identity — the `tailscale` compose profile is for hosts without
   it):
@@ -231,7 +234,7 @@ What changed:
 
 **Revert** (two fields + one command): `tailscale serve --bg --https=8444
 http://127.0.0.1:8004`, clear MausBot's model id, set the bot voice back to a
-Chatterbox voice (e.g. `Alexander.wav`), `ops/chatterbox.sh start`.
+Chatterbox voice (e.g. `Alexander.wav`), `archive/chatterbox.sh start`.
 
 **Speed levers for Kokoro (measured 2026-12-11; reverted — voice sees light use):**
 
