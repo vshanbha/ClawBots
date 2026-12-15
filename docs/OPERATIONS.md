@@ -84,8 +84,13 @@ happens, port `prod/backup.sh`; it is nearly copy-paste:
 
 - change the archive prefix (`prod-backup-` → `dev-backup-`) and `DEST_ROOT`;
 - keep the exclusions — `data/tailscale/` applies only if the tailscale profile
-  is used, `chatterbox/hf_cache/` no longer exists anywhere, `backups/` still
-  must not nest;
+  is used, `data/speech/` is the HuggingFace whisper/Kokoro cache (`HF_HOME`;
+  ~4.6 GB in prod, re-downloaded on the first STT/TTS request — model ids come
+  from the repo-tracked `speech/model_aliases.json`), `chatterbox/hf_cache/` no
+  longer exists anywhere, `backups/` still must not nest;
+- every exclusion has to be added in all six places — both `find` prunes, the
+  `tar --exclude` flags, the self-check grep, `SKIPPED.txt` and the in-backup
+  README — or it will quietly leak back into the archive;
 - the cron line, the `KEEP_BACKUPS` / `PRUNE_DRY_RUN` / `PRUNE_ONLY` knobs and the
   two-tier verification (checksum, falling back to `stat` sizes with an explicit
   `PENDING` message) all carry over unchanged.
